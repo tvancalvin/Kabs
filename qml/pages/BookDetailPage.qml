@@ -1388,10 +1388,15 @@ Kirigami.ScrollablePage {
             }
         }
 
+        var startCum = 0
+        for (var j = 0; j < startTrack; ++j)
+            startCum += (trackDurationsMs[j] || 0)
+
         eng.currentBookId = bookId
         eng.currentAuthor = bookAuthor
         eng.currentArtUrl = Api.coverUrl(bookId)
         eng.setBookInfo(bookName, startTrack, trackDurationsMs, trackTitles())
+        eng.bookPosition = startCum + seekPos
         syncChaptersToPlayer(eng)
         var trackName = "Track " + (startTrack + 1)
         if (tracksModel.count > startTrack) {

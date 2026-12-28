@@ -216,6 +216,11 @@ class Settings : public QObject {
     Q_INVOKABLE void removeAccount(const QString &serverUrl,
                                    const QString &username);
 
+    // Last loaded book session (JSON): restored paused on next start.
+    Q_INVOKABLE QString lastBookSession() const;
+    Q_INVOKABLE void saveLastBookSession(const QString &json);
+    Q_INVOKABLE void clearLastBookSession();
+
     // Per-book playback speed and bookmarks (stored locally in kabs.conf
     // as JSON under [General] bookSpeeds and bookmarks). Speeds are clamped
     // to 0.5..3.0. Bookmark entries hold { id, title, time } in book seconds.

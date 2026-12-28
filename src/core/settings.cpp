@@ -466,6 +466,23 @@ void Settings::setSleepAtChapterEnd(bool enabled) {
     }
 }
 
+QString Settings::lastBookSession() const {
+    return loadValue(QStringLiteral("lastBookSession"), QString())
+        .toString();
+}
+
+void Settings::saveLastBookSession(const QString &json) {
+    if (json.isEmpty()) {
+        clearLastBookSession();
+        return;
+    }
+    saveValue(QStringLiteral("lastBookSession"), json);
+}
+
+void Settings::clearLastBookSession() {
+    removeValue(QStringLiteral("lastBookSession"));
+}
+
 bool Settings::closeToTray() const { return m_closeToTray; }
 
 void Settings::setCloseToTray(bool enabled) {

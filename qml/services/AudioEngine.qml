@@ -44,6 +44,9 @@ Item {
     property double _seekAfterLoadMs: -1
     property bool _seekAfterLoadResume: false
     property int _seekAfterLoadAttempts: 0
+    property string _restorePendingBookId: ""
+    property bool _restoreAttempted: false
+    property bool _restoringLastBook: false
 
     Component.onCompleted: {
         IdleDetector.trackActivity = sleepTimerTrackActivity
@@ -75,12 +78,15 @@ Item {
         if (currentBookId && !Api.hasActiveSession())
             Api.startSession(currentBookId)
         resetActivityTimer()
+        saveLastBook()
         player.play()
     }
     function pause() {
+        _updateBookPosition()
         syncProgress()
         Api.syncSession(bookPosition / 1000, bookDuration / 1000)
         player.pause()
+        saveLastBook()
     }
     function stopPlayback() {
         if (currentBookId && bookDuration > 0) {
@@ -89,6 +95,9 @@ Item {
         }
         Api.closeSession()
         _cancelPendingSwitch()
+        AppSettings.clearLastBookSession()
+        _restorePendingBookId = ""
+        _restoringLastBook = false
         player.stop()
         player.source = ""
         currentBookId = ""
@@ -125,6 +134,177 @@ Item {
         _sleepChapterIndex = -2
         _sleepChapterHandled = false
         player.position = pos
+        bookPosition = _clampBookPosition(_trackStartMs() + pos)
+        if (Qt.platform.os !== "android")
+            Mpris.setPosition(bookPosition)
+        saveLastBook()
+    }
+
+    // Milliseconds at the start of the current audio track.
+    function _trackStartMs() {
+        var cum = 0
+        for (var i = 0; i < currentTrackIndex && i < trackDurations.length; ++i)
+            cum += (trackDurations[i] || 0)
+        return cum
+    }
+
+    function _clampBookPosition(pos) {
+        if (bookDuration > 0)
+            pos = Math.min(bookDuration, pos)
+        return Math.max(0, pos)
+    }
+
+    // Recompute the whole-book position (milliseconds) from the current
+    // track's position plus the durations of all earlier tracks. Called on
+    // seeks, pause, track changes, and while playback updates position.
+    function _updateBookPosition() {
+        if (!currentBookId)
+            return
+        bookPosition = _clampBookPosition(_trackStartMs() + (player.position || 0))
+    }
+
+    // ── Last loaded book session ─────────────────────────────────
+    // Save enough state to show the book in the player - paused at the
+    // same place - after the app starts again. Cleared when playback stops
+    // or the user logs out.
+    function saveLastBook() {
+        if (!currentBookId) {
+            AppSettings.clearLastBookSession()
+            return
+        }
+        if (player.playing && _seekAfterLoadMs < 0 && _pendingSwitchPos < 0
+                && !_restoringLastBook)
+            _updateBookPosition()
+        var data = {
+            serverUrl: Api.serverUrl || "",
+            username: Api.username || "",
+            bookId: currentBookId,
+            title: currentTitle,
+            author: currentAuthor,
+            trackIndex: currentTrackIndex,
+            bookPosition: bookPosition,
+            bookDuration: bookDuration,
+            trackDurations: trackDurations,
+            trackTitles: trackTitles,
+            chapterStarts: chapterStarts
+        }
+        AppSettings.saveLastBookSession(JSON.stringify(data))
+    }
+
+    // Apply the media source for a restored book and seek to its saved
+    // position without starting playback.
+    function _applyRestoredSource(source) {
+        if (!source || !currentBookId)
+            return
+        _restorePendingBookId = ""
+        var offset = _clampBookPosition(bookPosition - _trackStartMs())
+        if (currentTrackIndex < trackDurations.length
+                && trackDurations[currentTrackIndex] > 0) {
+            var trackDur = trackDurations[currentTrackIndex]
+            offset = Math.min(offset, trackDur)
+        }
+        _restoringLastBook = true
+        player.source = source
+        _seekAfterLoadMs = offset
+        _seekAfterLoadResume = false
+        _seekAfterLoadAttempts = 0
+        seekAfterLoadTimer.start()
+        updateMprisMetadata()
+    }
+
+    // Refresh metadata from the server item while restoring a session.
+    function _restoreItemInfo(item) {
+        if (!item)
+            return
+        var media = item.media || {}
+        var metadata = media.metadata || {}
+        if (metadata.title)
+            currentTitle = metadata.title
+        if (metadata.authorName)
+            currentAuthor = metadata.authorName
+        var tracks = media.audioFiles || []
+        if (tracks.length > 0) {
+            var durs = []
+            var names = []
+            for (var i = 0; i < tracks.length; ++i) {
+                var t = tracks[i] || {}
+                var tm = t.metadata || {}
+                durs.push((t.duration || 0) * 1000)
+                names.push(tm.filename || ("Track " + (i + 1)))
+            }
+            var idx = Math.max(0, Math.min(currentTrackIndex, durs.length - 1))
+            setBookInfo(currentTitle, idx, durs, names)
+        }
+        var chapters = media.chapters || []
+        if (chapters.length > 0) {
+            var starts = []
+            for (var c = 0; c < chapters.length; ++c) {
+                if (typeof chapters[c].start === "number")
+                    starts.push(chapters[c].start)
+            }
+            if (starts.length > 0)
+                setChapters(starts)
+        }
+        if (Qt.platform.os !== "android") {
+            Mpris.setTitle(currentTitle)
+            Mpris.setAlbum(currentTitle)
+            Mpris.setArtist(currentAuthor)
+            Mpris.setArtUrl(currentArtUrl)
+            Mpris.setDuration(bookDuration)
+        }
+    }
+
+    // Called after startup sign-in. Loads the saved book in the player,
+    // paused at its saved position, without starting playback.
+    function restoreLastBook() {
+        if (_restoreAttempted || currentBookId !== ""
+                || (!Api.loggedIn && !Api.offlineMode))
+            return
+        _restoreAttempted = true
+        var raw = AppSettings.lastBookSession()
+        if (!raw)
+            return
+        var s = null
+        try { s = JSON.parse(raw) } catch (e) { s = null }
+        if (!s || !s.bookId) {
+            AppSettings.clearLastBookSession()
+            return
+        }
+        // Do not restore a book from a different account.
+        if ((s.serverUrl && Api.serverUrl && s.serverUrl !== Api.serverUrl)
+                || (s.username && Api.username
+                    && s.username !== Api.username)) {
+            AppSettings.clearLastBookSession()
+            return
+        }
+        _cancelPendingSwitch()
+        currentBookId = String(s.bookId)
+        currentTitle = s.title || ""
+        currentAuthor = s.author || ""
+        currentArtUrl = Api.coverUrl(currentBookId)
+        var idx = Math.max(0, s.trackIndex || 0)
+        var durs = s.trackDurations || []
+        if (idx >= durs.length)
+            idx = 0
+        var titles = s.trackTitles || []
+        setBookInfo(currentTitle, idx, durs, titles)
+        chapterStarts = s.chapterStarts || []
+        bookPosition = _clampBookPosition(s.bookPosition || 0)
+        currentTrackName = (idx < titles.length && titles[idx])
+            ? titles[idx] : ("Track " + (idx + 1))
+        _sleepChapterIndex = -2
+        _sleepChapterHandled = false
+        _restorePendingBookId = currentBookId
+
+        // Use the cached item right away when present, then fetch fresh
+        // item data to get track URLs and update metadata.
+        Api.emitCachedItem(currentBookId)
+        if (_restorePendingBookId !== "") {
+            var src = Api.playbackUrl(currentBookId, currentTrackIndex)
+            if (src !== "")
+                _applyRestoredSource(src)
+        }
+        Api.fetchItem(currentBookId)
     }
 
     // ── Playback speed ──────────────────────────────────────────
@@ -259,6 +439,8 @@ Item {
         _queuePendingBookId = bookId
         _queuePendingStartAt = qb.startAt || 0
         setBookInfo(currentTitle, 0, [], [])
+        if (_queuePendingStartAt > 0)
+            bookPosition = _queuePendingStartAt * 1000
         applyBookSpeed(bookId)
         player.source = Api.playbackUrl(bookId, 0)
         if (_queuePendingStartAt > 0) {
@@ -291,6 +473,9 @@ Item {
         queueBooks = []
         queueIndex = 0
         _queuePendingBookId = ""
+        AppSettings.clearLastBookSession()
+        _restorePendingBookId = ""
+        _restoringLastBook = false
         player.stop()
         player.source = ""
         currentBookId = ""
@@ -402,6 +587,7 @@ Item {
             resetActivityTimer()
             syncProgress()
             updateMprisMetadata()
+            saveLastBook()
         }
     }
 
@@ -448,6 +634,7 @@ Item {
             var td = trackDurations[i] || 0
             if (pos < cum + td || i === trackDurations.length - 1) {
                 var off = Math.max(0, Math.min(td > 0 ? td : 0, pos - cum))
+                bookPosition = cum + off
                 if (i === currentTrackIndex) {
                     seek(off)
                 } else {
@@ -461,7 +648,10 @@ Item {
                     _seekAfterLoadResume = resume
                     _seekAfterLoadAttempts = 0
                     resetActivityTimer()
-                    player.play()
+                    if (resume)
+                        player.play()
+                    updateMprisMetadata()
+                    saveLastBook()
                 }
                 return
             }
@@ -506,6 +696,11 @@ Item {
         onPlaybackStateChanged: {
             root.updateMprisMetadata()
         }
+        onPositionChanged: {
+            if (root._pendingSwitchPos >= 0 || root._seekAfterLoadMs >= 0)
+                return
+            root._updateBookPosition()
+        }
         onMediaStatusChanged: {
             if (mediaStatus === MediaPlayer.EndOfMedia) {
                 if (root.queueBooks.length > 0) {
@@ -527,10 +722,8 @@ Item {
         running: player.playing && root.bookDuration > 0
         onTriggered: {
             if (root._pendingSwitchPos >= 0) return
-            var cum = 0
-            for (var i = 0; i < root.currentTrackIndex; ++i)
-                cum += (root.trackDurations[i] || 0)
-            root.bookPosition = cum + player.position
+            if (root._seekAfterLoadMs >= 0) return
+            root._updateBookPosition()
             root.updateMprisMetadata()
             if (root.sleepTimerEnabled && root.sleepTimerMinutes > 0)
                 root.sleepTimerRemaining = Math.max(0, root.sleepTimerMinutes * 60 * 1000 - root.getIdleMs())
@@ -581,6 +774,13 @@ Item {
         }
     }
 
+    Timer {
+        interval: 5000
+        repeat: true
+        running: player.playing && root.currentBookId !== ""
+        onTriggered: root.saveLastBook()
+    }
+
     Connections {
         target: AppSettings
         function onProgressIntervalChanged() {
@@ -621,17 +821,24 @@ Item {
             }
             var target = root._seekAfterLoadMs
             var resume = root._seekAfterLoadResume
+            var restoring = root._restoringLastBook
             root._seekAfterLoadMs = -1
             root._seekAfterLoadResume = false
+            root._restoringLastBook = false
             player.position = target
+            root.bookPosition = root._clampBookPosition(root._trackStartMs() + target)
             if (resume) {
                 player.play()
-                root.syncProgress()
+                if (!restoring)
+                    root.syncProgress()
             } else {
                 player.pause()
-                root.syncProgress()
+                if (!restoring)
+                    root.syncProgress()
             }
             root.updateMprisMetadata()
+            if (restoring)
+                root.saveLastBook()
         }
     }
 
@@ -683,6 +890,14 @@ Item {
                 root.switchToLocalIfAvailable()
         }
         function onItemFetched(item) {
+            if (item && root._restorePendingBookId !== ""
+                    && item.id === root._restorePendingBookId) {
+                root._restoreItemInfo(item)
+                var restoreSrc = Api.playbackUrl(root.currentBookId,
+                    root.currentTrackIndex)
+                if (restoreSrc !== "")
+                    root._applyRestoredSource(restoreSrc)
+            }
             if (!item || root._queuePendingBookId === "" || item.id !== root._queuePendingBookId)
                 return
             var bookId = root._queuePendingBookId
@@ -708,6 +923,7 @@ Item {
                     Mpris.setCanGoNext(durs.length > 1 || root.queueIndex + 1 < root.queueBooks.length)
                     Mpris.setCanGoPrevious(true)
                 }
+                root.saveLastBook()
             }
         }
     }

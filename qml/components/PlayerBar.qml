@@ -9,6 +9,10 @@ Rectangle {
 
     property QtObject player: null
     property bool playerLocked: false
+    // The progress slider shows the whole-book position. While the user
+    // drags or clicks it, keep the value local and seek once on release.
+    property bool bookSliderDragging: false
+    property double bookSliderDragValue: 0.0
 
     color: Theme.playerBar
     radius: 12
@@ -104,7 +108,7 @@ Rectangle {
                 }
                 onClicked: {
                     player.resetActivityTimer()
-                    player.seek(Math.max(0, player.position - AppSettings.seekStepSeconds * 1000))
+                    player.seekBySeconds(-AppSettings.seekStepSeconds)
                 }
                 Controls.ToolTip.visible: hovered
                 Controls.ToolTip.text: qsTr("Back %1 seconds").arg(AppSettings.seekStepSeconds)
@@ -185,7 +189,7 @@ Rectangle {
                 }
                 onClicked: {
                     player.resetActivityTimer()
-                    player.seek(Math.min(player.duration, player.position + AppSettings.seekStepSeconds * 1000))
+                    player.seekBySeconds(AppSettings.seekStepSeconds)
                 }
                 Controls.ToolTip.visible: hovered
                 Controls.ToolTip.text: qsTr("Forward %1 seconds").arg(AppSettings.seekStepSeconds)
@@ -256,7 +260,8 @@ Rectangle {
             }
 
             Controls.Label {
-                text: formatTime(player.position) + " / " + formatTime(player.duration)
+                text: formatTime(player.bookPosition) + " / "
+                    + formatTime(player.bookDuration > 0 ? player.bookDuration : player.duration)
                 color: Theme.textMuted
                 font.pointSize: Kirigami.Theme.defaultFont.pointSize - 1
                 Layout.rightMargin: Kirigami.Units.smallSpacing
@@ -268,18 +273,25 @@ Rectangle {
             spacing: Kirigami.Units.smallSpacing
 
             ProgressSlider {
+                id: bookProgressSlider
                 from: 0
                 to: player.bookDuration > 0 ? player.bookDuration : 1
-                value: player.bookPosition
-                enabled: false
-            }
-
-            ProgressSlider {
-                from: 0
-                to: player.duration || 1
-                value: player.position
-                enabled: player.seekable && !root.playerLocked
-                onMoved: player.seek(value)
+                value: root.bookSliderDragging ? root.bookSliderDragValue : player.bookPosition
+                enabled: player.bookDuration > 0 && !root.playerLocked
+                onPressedChanged: {
+                    if (pressed) {
+                        root.bookSliderDragging = true
+                        root.bookSliderDragValue = value
+                    } else if (root.bookSliderDragging) {
+                        var target = root.bookSliderDragValue
+                        player.seekBookPosition(target)
+                        root.bookSliderDragging = false
+                    }
+                }
+                onMoved: {
+                    if (root.bookSliderDragging)
+                        root.bookSliderDragValue = value
+                }
             }
         }
 

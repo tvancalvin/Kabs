@@ -135,7 +135,12 @@ int main(int argc, char *argv[]) {
     }
     ctx->setContextProperty(QStringLiteral("aboutDependencies"), deps);
 
-    QObject::connect(&app, &QApplication::aboutToQuit, [api]() {
+    QObject::connect(&app, &QApplication::aboutToQuit, [api, &engine]() {
+        const QList<QObject *> roots = engine.rootObjects();
+        if (!roots.isEmpty()) {
+            QMetaObject::invokeMethod(roots.constFirst(),
+                "savePlayerSession");
+        }
         api->closeSession();
     });
 

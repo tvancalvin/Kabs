@@ -103,6 +103,12 @@ Kirigami.ApplicationWindow {
             enterMiniMode()
     }
 
+    // Called by main.cpp on aboutToQuit and by the window onClosing handler.
+    function savePlayerSession() {
+        if (playerItem)
+            playerItem.saveLastBook()
+    }
+
     Connections {
         target: singleInstance
         function onRaiseRequested() {
@@ -178,6 +184,7 @@ Kirigami.ApplicationWindow {
     // closing the window hides it instead of quitting; the tray "Show Kabs"
     // action brings it back.
     onClosing: function(close) {
+        root.savePlayerSession()
         if (AppSettings.closeToTray && playerItem && playerItem.playing
             && Qt.platform.os !== "android") {
             close.accepted = false
@@ -991,6 +998,8 @@ Kirigami.ApplicationWindow {
                     Layout.fillWidth: true
                     onClicked: {
                         drawer.close()
+                        if (playerItem)
+                            playerItem.stopPlayback()
                         Api.stopAutoSync()
                         Api.clearPersistedCredentials()
                         Api.logout()
@@ -1162,16 +1171,22 @@ Kirigami.ApplicationWindow {
             Api.startAutoSync()
             pageStack.clear()
             pageStack.push(Qt.resolvedUrl("pages/HomePage.qml"))
+            if (playerItem)
+                playerItem.restoreLastBook()
         }
         function onAuthorizeSuccess() {
             Api.startAutoSync()
             pageStack.clear()
             pageStack.push(Qt.resolvedUrl("pages/HomePage.qml"))
+            if (playerItem)
+                playerItem.restoreLastBook()
         }
         function onAuthorizeError(msg) {
             if (Api.offlineMode) {
                 if (!pageStack.currentItem || pageStack.currentItem.isLoginPage)
                     pageStack.push(Qt.resolvedUrl("pages/HomePage.qml"))
+                if (playerItem)
+                    playerItem.restoreLastBook()
                 return
             }
             const current = pageStack.currentItem
@@ -1184,6 +1199,10 @@ Kirigami.ApplicationWindow {
         }
         function onTokenRefreshed() {
             Api.authorize()
+        }
+        function onOfflineModeChanged() {
+            if (Api.offlineMode && playerItem)
+                playerItem.restoreLastBook()
         }
         function onCredentialsRestored() {
             if (Api.loggedIn)
