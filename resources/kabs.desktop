@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Kabs
+GenericName=Kabs
+Comment=Kirigami client for Audiobookshelf
+Exec=kabs %u
+Icon=kabs
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;
+MimeType=x-scheme-handler/kabs;
