@@ -10,6 +10,11 @@ from the Absigami source code and keeps the GPL-3.0 license. The app name,
 desktop entry, icon, settings folder, keychain entry, MPRIS name, and OAuth
 scheme are changed to Kabs, so you can install Kabs next to Absigami.
 
+## Support Kabs
+
+Kabs is developed by T'Van Calvin. If you like Kabs, you can send a tip on
+Cash App: [$tvancalvin](https://cash.app/$tvancalvin).
+
 ## Features
 
 - Browse and search your Audiobookshelf library
@@ -105,11 +110,6 @@ Audiobookshelf server settings.
 - Keychain service name: `kabs`
 - Settings file: `~/.config/kabs/kabs.conf`
 - Cache and temporary folder names use `kabs`
-
-## Support
-
-Kabs is developed by T'Van Calvin. If you like Kabs, you can send a tip on
-Cash App: [$tvancalvin](https://cash.app/$tvancalvin).
 
 ## License
 
