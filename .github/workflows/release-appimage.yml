@@ -1,0 +1,48 @@
+name: Build AppImage
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 60
+    steps:
+      - name: Install git
+        run: dnf install -y git
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Trust checkout for git version lookup
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install build dependencies
+        run: |
+          dnf install -y \
+            cmake gcc-c++ make \
+            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel \
+            qt6-qtpdf-devel qt6-qttools-devel \
+            kf6-kirigami-devel kf6-kidletime-devel kf6-karchive-devel \
+            qtkeychain-qt6-devel extra-cmake-modules \
+            breeze-icon-theme curl xz
+
+      - name: Build Kabs
+        run: CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) make build
+
+      - name: Build AppImage
+        run: ./packaging/build-appimage.sh
+
+      - name: Attach AppImage to GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Kabs-*-x86_64.AppImage
+          fail_on_unmatched_files: true
