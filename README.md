@@ -20,9 +20,18 @@ Cash App: [$tvancalvin](https://cash.app/$tvancalvin).
 - Browse and search your Audiobookshelf library
 - Stream audiobooks with playback progress tracking
 - Playback speed (0.5x-3x) saved per book, sleep timer presets (15/30/45/60
-  minutes and end of chapter), rewind on resume, and volume boost
-- Bookmarks, quick speed button, keyboard shortcuts (Space, arrows, N/P),
-  and a roll-up mini player window
+  minutes, end of chapter, end of track, end of book) with a 20-second
+  volume fade, rewind on resume, and volume boost
+- Player bar with adjustable back/forward skip steps, time left at the
+  current speed, current chapter name, a chapter list, chapter marks on
+  the progress bar, a choice of overall-book or current-chapter progress
+  bar, and a small player settings panel for speed, volume boost, progress
+  bar, and sleep timer
+- Bookmarks (book page or the B key) with play-from-here, quick speed
+  button, keyboard shortcuts (Space, arrows, N/P, B), and a roll-up mini
+  player window
+- The last library tab, section, filters, sort, view type, and cover size
+  are restored on start
 - The loaded book stays in the player after a restart, paused at the latest
   server progress (or the local position when offline)
 - Read ebooks (EPUB, PDF, FB2, MOBI, comic books) with a native reader

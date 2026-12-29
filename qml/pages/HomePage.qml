@@ -34,19 +34,26 @@ Kirigami.Page {
     property var authorPhotoMap: ({})
     property string lastErrorMessage: ""
     property int librarySort: 0
-    onLibrarySortChanged: rebuildTimer.start()
+    onLibrarySortChanged: { rebuildTimer.start(); saveViewState() }
     property string libraryFilterGenre: "All"
     property string libraryFilterTag: "All"
     property string libraryFilterLanguage: "All"
     property string libraryFilterNarrator: "All"
     property string libraryFilterStatus: "All"
-    onLibraryFilterGenreChanged: rebuildTimer.start()
-    onLibraryFilterTagChanged: rebuildTimer.start()
-    onLibraryFilterLanguageChanged: rebuildTimer.start()
-    onLibraryFilterNarratorChanged: rebuildTimer.start()
-    onLibraryFilterStatusChanged: rebuildTimer.start()
+    onLibraryFilterGenreChanged: { rebuildTimer.start(); saveViewState() }
+    onLibraryFilterTagChanged: { rebuildTimer.start(); saveViewState() }
+    onLibraryFilterLanguageChanged: { rebuildTimer.start(); saveViewState() }
+    onLibraryFilterNarratorChanged: { rebuildTimer.start(); saveViewState() }
+    onLibraryFilterStatusChanged: { rebuildTimer.start(); saveViewState() }
     property bool libraryListView: false
+    onLibraryListViewChanged: saveViewState()
     property int coverSize: 1
+    onCoverSizeChanged: saveViewState()
+    // Saved view state restore (see loadViewState/saveViewState).
+    property string _restoreLibraryId: ""
+    property int _restoreContentTab: -1
+    property bool _keepFiltersOnLoad: false
+    property bool _viewStateReady: false
     property bool selectionMode: false
     property var selectedIds: ({})
     property int selectedCount: 0
@@ -233,6 +240,47 @@ Kirigami.Page {
         libraryFilterStatus = "All"
     }
 
+    // ── Saved view state ────────────────────────────────────────
+    // The selected library tab, section tab, sort, filters, grid/list
+    // choice, and cover size are saved to kabs.conf and restored when the
+    // page opens again.
+    function loadViewState() {
+        var raw = AppSettings.homeState()
+        if (!raw)
+            return
+        var s = null
+        try { s = JSON.parse(raw) } catch (e) { s = null }
+        if (!s)
+            return
+        if (typeof s.sort === "number") librarySort = s.sort
+        if (typeof s.filterGenre === "string") libraryFilterGenre = s.filterGenre
+        if (typeof s.filterTag === "string") libraryFilterTag = s.filterTag
+        if (typeof s.filterLanguage === "string") libraryFilterLanguage = s.filterLanguage
+        if (typeof s.filterNarrator === "string") libraryFilterNarrator = s.filterNarrator
+        if (typeof s.filterStatus === "string") libraryFilterStatus = s.filterStatus
+        if (typeof s.listView === "boolean") libraryListView = s.listView
+        if (typeof s.coverSize === "number") coverSize = Math.max(0, Math.min(2, s.coverSize))
+        if (typeof s.libraryId === "string") _restoreLibraryId = s.libraryId
+        if (typeof s.contentTab === "number") _restoreContentTab = s.contentTab
+    }
+
+    function saveViewState() {
+        if (!_viewStateReady)
+            return
+        AppSettings.saveHomeState(JSON.stringify({
+            libraryId: currentLibraryId,
+            contentTab: contentTabs.currentIndex,
+            sort: librarySort,
+            filterGenre: libraryFilterGenre,
+            filterTag: libraryFilterTag,
+            filterLanguage: libraryFilterLanguage,
+            filterNarrator: libraryFilterNarrator,
+            filterStatus: libraryFilterStatus,
+            listView: libraryListView,
+            coverSize: coverSize
+        }))
+    }
+
     function hasActiveLibraryFilters() {
         return libraryFilterGenre !== "All" || libraryFilterTag !== "All"
             || libraryFilterLanguage !== "All"
@@ -376,6 +424,8 @@ Kirigami.Page {
                     iconName: model.iconName
                 }
             }
+
+            onCurrentIndexChanged: saveViewState()
         }
 
         Controls.ProgressBar {
@@ -1443,7 +1493,6 @@ Kirigami.Page {
         }
         function onLibrariesFetched(libs) {
             var prevId = currentLibraryId
-            var prevIndex = libraryTabs.currentIndex
             updatingLibraries = true
             libraryTabs.currentIndex = -1
             libModel.clear()
@@ -1451,14 +1500,19 @@ Kirigami.Page {
                 libModel.append(libs[i])
             if (libModel.count > 0) {
                 var idx = -1
-                if (prevId) {
+                var wantedId = _restoreLibraryId || prevId
+                if (wantedId) {
                     for (var i = 0; i < libModel.count; ++i) {
-                        if (libModel.get(i).id === prevId) {
+                        if (libModel.get(i).id === wantedId) {
                             idx = i
                             break
                         }
                     }
                 }
+                // Keep the saved filters when the saved library is found.
+                if (idx >= 0 && _restoreLibraryId && libModel.get(idx).id === _restoreLibraryId)
+                    _keepFiltersOnLoad = true
+                _restoreLibraryId = ""
                 idx = idx >= 0 ? idx : 0
                 libraryTabs.currentIndex = idx
                 updatingLibraries = false
@@ -1595,6 +1649,7 @@ Kirigami.Page {
     }
 
     Component.onCompleted: {
+        loadViewState()
         if (Api.offlineMode)
             Api.setServerUrl(AppSettings.serverUrl)
         rebuildContentTabModel()
@@ -1610,7 +1665,12 @@ Kirigami.Page {
     function loadLibrary(libId) {
         if (libId === currentLibraryId || !libId) return
         currentLibraryId = libId
-        clearLibraryFilters()
+        if (_keepFiltersOnLoad) {
+            _keepFiltersOnLoad = false
+        } else {
+            clearLibraryFilters()
+        }
+        saveViewState()
         selectionMode = false
         clearSelection()
         actionStatus = ""
@@ -1851,6 +1911,18 @@ Kirigami.Page {
         isAudiobookLibrary = data.hasAudiobooks
         rebuildCachedModel()
         rebuildSearchEntityIndexes()
+
+        // Restore the saved section tab once the library types are known,
+        // then start saving view state changes.
+        if (_restoreContentTab >= 0) {
+            contentTabs.currentIndex = Math.max(0, Math.min(_restoreContentTab,
+                contentTabModel.count - 1))
+            _restoreContentTab = -1
+        }
+        if (!_viewStateReady) {
+            _viewStateReady = true
+            saveViewState()
+        }
     }
 
     function rebuildSearchEntityIndexes() {

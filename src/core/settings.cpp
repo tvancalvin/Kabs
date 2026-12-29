@@ -25,8 +25,10 @@ Settings::Settings(QObject *parent)
         loadValue(QStringLiteral("progressInterval"), 30).toInt());
     m_playerLocked = loadValue(
         QStringLiteral("playerLocked"), false).toBool();
-    m_seekStepSeconds = qMax(10,
-        loadValue(QStringLiteral("seekStepSeconds"), 10).toInt());
+    m_seekBackSeconds = qMax(1,
+        loadValue(QStringLiteral("seekBackSeconds"), 10).toInt());
+    m_seekForwardSeconds = qMax(1,
+        loadValue(QStringLiteral("seekForwardSeconds"), 30).toInt());
     m_sleepTimerEnabled = loadValue(
         QStringLiteral("sleepTimerEnabled"), false).toBool();
     m_sleepTimerMinutes = qMax(1,
@@ -59,8 +61,15 @@ Settings::Settings(QObject *parent)
         loadValue(QStringLiteral("resumeRewindSeconds"), 0).toInt());
     m_volumeBoostPercent = qBound(0,
         loadValue(QStringLiteral("volumeBoostPercent"), 0).toInt(), 100);
-    m_sleepAtChapterEnd = loadValue(
-        QStringLiteral("sleepAtChapterEnd"), false).toBool();
+    // Migrate the old sleepAtChapterEnd switch to sleepMode.
+    const bool hasSleepMode = m_settings->contains(QStringLiteral("sleepMode"));
+    const int legacySleepMode = loadValue(
+        QStringLiteral("sleepAtChapterEnd"), false).toBool() ? 1 : 0;
+    m_sleepMode = qBound(0, hasSleepMode
+        ? loadValue(QStringLiteral("sleepMode"), 0).toInt()
+        : legacySleepMode, 3);
+    m_progressBarMode = qBound(0,
+        loadValue(QStringLiteral("progressBarMode"), 0).toInt(), 1);
     m_closeToTray = loadValue(
         QStringLiteral("closeToTray"), false).toBool();
 
@@ -215,13 +224,25 @@ void Settings::setPlayerLocked(bool locked) {
     }
 }
 
-int Settings::seekStepSeconds() const { return m_seekStepSeconds; }
+int Settings::seekBackSeconds() const { return m_seekBackSeconds; }
 
-void Settings::setSeekStepSeconds(int seconds) {
-    seconds = qMax(10, seconds);
-    if (m_seekStepSeconds != seconds) {
-        m_seekStepSeconds = seconds;
-        emit seekStepSecondsChanged();
+void Settings::setSeekBackSeconds(int seconds) {
+    seconds = qMax(1, seconds);
+    if (m_seekBackSeconds != seconds) {
+        m_seekBackSeconds = seconds;
+        saveValue(QStringLiteral("seekBackSeconds"), seconds);
+        emit seekBackSecondsChanged();
+    }
+}
+
+int Settings::seekForwardSeconds() const { return m_seekForwardSeconds; }
+
+void Settings::setSeekForwardSeconds(int seconds) {
+    seconds = qMax(1, seconds);
+    if (m_seekForwardSeconds != seconds) {
+        m_seekForwardSeconds = seconds;
+        saveValue(QStringLiteral("seekForwardSeconds"), seconds);
+        emit seekForwardSecondsChanged();
     }
 }
 
@@ -456,13 +477,25 @@ void Settings::setVolumeBoostPercent(int percent) {
     }
 }
 
-bool Settings::sleepAtChapterEnd() const { return m_sleepAtChapterEnd; }
+int Settings::sleepMode() const { return m_sleepMode; }
 
-void Settings::setSleepAtChapterEnd(bool enabled) {
-    if (m_sleepAtChapterEnd != enabled) {
-        m_sleepAtChapterEnd = enabled;
-        saveValue(QStringLiteral("sleepAtChapterEnd"), enabled);
-        emit sleepAtChapterEndChanged();
+void Settings::setSleepMode(int mode) {
+    mode = qBound(0, mode, 3);
+    if (m_sleepMode != mode) {
+        m_sleepMode = mode;
+        saveValue(QStringLiteral("sleepMode"), mode);
+        emit sleepModeChanged();
+    }
+}
+
+int Settings::progressBarMode() const { return m_progressBarMode; }
+
+void Settings::setProgressBarMode(int mode) {
+    mode = qBound(0, mode, 1);
+    if (m_progressBarMode != mode) {
+        m_progressBarMode = mode;
+        saveValue(QStringLiteral("progressBarMode"), mode);
+        emit progressBarModeChanged();
     }
 }
 
@@ -481,6 +514,17 @@ void Settings::saveLastBookSession(const QString &json) {
 
 void Settings::clearLastBookSession() {
     removeValue(QStringLiteral("lastBookSession"));
+}
+
+QString Settings::homeState() const {
+    return loadValue(QStringLiteral("homeState"), QString()).toString();
+}
+
+void Settings::saveHomeState(const QString &json) {
+    if (json.isEmpty())
+        removeValue(QStringLiteral("homeState"));
+    else
+        saveValue(QStringLiteral("homeState"), json);
 }
 
 bool Settings::closeToTray() const { return m_closeToTray; }
@@ -648,20 +692,6 @@ void Settings::savePlayerLocked() {
 void Settings::resetPlayerLocked() {
     resetStoredValue(QStringLiteral("playerLocked"), m_playerLocked, false,
                      [this] { emit playerLockedChanged(); });
-}
-
-int Settings::savedSeekStepSeconds() const {
-    return storedValue(QStringLiteral("seekStepSeconds"), 10);
-}
-
-void Settings::saveSeekStepSeconds() {
-    storeValue(QStringLiteral("seekStepSeconds"), m_seekStepSeconds);
-}
-
-void Settings::resetSeekStepSeconds() {
-    resetStoredValue(QStringLiteral("seekStepSeconds"),
-                     m_seekStepSeconds, 10,
-                     [this] { emit seekStepSecondsChanged(); });
 }
 
 bool Settings::savedSleepTimerEnabled() const {

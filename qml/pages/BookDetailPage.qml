@@ -621,7 +621,7 @@ Kirigami.ScrollablePage {
                         Controls.ToolButton {
                             icon.name: "media-playback-start"
                             Controls.ToolTip.visible: hovered
-                            Controls.ToolTip.text: qsTr("Jump to bookmark")
+                            Controls.ToolTip.text: qsTr("Play from here")
                             onClicked: playChapter(modelData.time || 0)
                         }
                         Controls.Label {
@@ -1041,6 +1041,14 @@ Kirigami.ScrollablePage {
     }
 
     Connections {
+        target: AppSettings
+        function onBookmarksChanged(bookId) {
+            if (bookId === page.bookId)
+                loadBookmarks()
+        }
+    }
+
+    Connections {
         target: Api
         function onItemFetched(item) {
             var media = item.media || {}
@@ -1318,13 +1326,19 @@ Kirigami.ScrollablePage {
 
     function syncChaptersToPlayer(eng) {
         if (!eng || typeof eng.setChapters !== "function") return
-        var starts = []
+        var entries = []
         for (var i = 0; i < chaptersModel.count; ++i) {
             var entry = chaptersModel.get(i)
-            starts.push(entry.start || 0)
+            entries.push({ start: entry.start || 0, title: entry.title || "" })
         }
-        starts.sort(function(a, b) { return a - b })
-        eng.setChapters(starts)
+        entries.sort(function(a, b) { return a.start - b.start })
+        var starts = []
+        var titles = []
+        for (var j = 0; j < entries.length; ++j) {
+            starts.push(entries[j].start)
+            titles.push(entries[j].title || qsTr("Chapter %1").arg(j + 1))
+        }
+        eng.setChapters(starts, titles)
     }
 
     function trackTitles() {

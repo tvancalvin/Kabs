@@ -24,6 +24,7 @@ Item {
     property double playbackRate: 1.0
     property real volumeLevel: 1.0
     property var chapterStarts: []
+    property var chapterTitles: []
     property var queueBooks: []
     property int queueIndex: 0
     property string _queuePendingBookId: ""
@@ -36,6 +37,7 @@ Item {
     property bool sleepTimerTrackActivity: AppSettings.sleepTimerTrackActivity
     property double sleepTimerRemaining: 0
     property bool _pausedByIdle: false
+    property real _sleepFadeFactor: 1.0
 
     property double _pendingSwitchPos: -1
     property int _pendingSwitchTrack: -1
@@ -55,7 +57,8 @@ Item {
 
 
     function _updateIdleDetector() {
-        if (player.playing && sleepTimerEnabled && sleepTimerMinutes > 0) {
+        if (player.playing && sleepTimerEnabled
+                && AppSettings.sleepMode === 0 && sleepTimerMinutes > 0) {
             IdleDetector.setTimeout(sleepTimerMinutes * 60 * 1000)
         } else {
             IdleDetector.clearTimeout()
@@ -75,6 +78,12 @@ Item {
     }
 
     function play() {
+        // Resume after a track ended: move on to the next track.
+        if (player.mediaStatus === MediaPlayer.EndOfMedia
+                && currentTrackIndex + 1 < trackDurations.length) {
+            _switchTrack(currentTrackIndex + 1, true)
+            return
+        }
         if (currentBookId && !Api.hasActiveSession())
             Api.startSession(currentBookId)
         resetActivityTimer()
@@ -111,6 +120,9 @@ Item {
         trackDurations = []
         trackTitles = []
         chapterStarts = []
+        chapterTitles = []
+        _sleepFadeFactor = 1.0
+        _applyVolume()
         queueBooks = []
         queueIndex = 0
         _queuePendingBookId = ""
@@ -186,7 +198,8 @@ Item {
             bookDuration: bookDuration,
             trackDurations: trackDurations,
             trackTitles: trackTitles,
-            chapterStarts: chapterStarts
+            chapterStarts: chapterStarts,
+            chapterTitles: chapterTitles
         }
         AppSettings.saveLastBookSession(JSON.stringify(data))
     }
@@ -237,13 +250,24 @@ Item {
         }
         var chapters = media.chapters || []
         if (chapters.length > 0) {
-            var starts = []
+            var entries = []
             for (var c = 0; c < chapters.length; ++c) {
-                if (typeof chapters[c].start === "number")
-                    starts.push(chapters[c].start)
+                if (typeof chapters[c].start === "number") {
+                    entries.push({
+                        start: chapters[c].start,
+                        title: chapters[c].title || ("Chapter " + (entries.length + 1))
+                    })
+                }
+            }
+            entries.sort(function(a, b) { return a.start - b.start })
+            var starts = []
+            var titles = []
+            for (var ci = 0; ci < entries.length; ++ci) {
+                starts.push(entries[ci].start)
+                titles.push(entries[ci].title)
             }
             if (starts.length > 0)
-                setChapters(starts)
+                setChapters(starts, titles)
         }
         if (Qt.platform.os !== "android") {
             Mpris.setTitle(currentTitle)
@@ -320,6 +344,7 @@ Item {
         }
         setBookInfo(currentTitle, idx, durs, titles)
         chapterStarts = s.chapterStarts || []
+        chapterTitles = s.chapterTitles || []
         bookPosition = _clampBookPosition(targetPos)
         currentTrackName = (idx < titles.length && titles[idx])
             ? titles[idx] : ("Track " + (idx + 1))
@@ -376,13 +401,67 @@ Item {
         return next
     }
 
-    // Chapter start times in book seconds, sorted. Used only by the
-    // "End of chapter" sleep timer; resets the boundary guard so the new
-    // book or track can pause at its own next chapter.
-    function setChapters(starts) {
+    // Chapter start times in book seconds, sorted, with optional titles.
+    // Used by the chapter list, chapter navigation, and the sleep timer.
+    function setChapters(starts, titles) {
         chapterStarts = starts || []
+        chapterTitles = titles || []
         _sleepChapterIndex = -2
         _sleepChapterHandled = false
+    }
+
+    // ── Chapters ────────────────────────────────────────────────
+    function currentChapterIndex() {
+        if (chapterStarts.length === 0)
+            return -1
+        var sec = bookPosition / 1000
+        var idx = -1
+        for (var i = 0; i < chapterStarts.length; ++i) {
+            if (sec >= chapterStarts[i])
+                idx = i
+        }
+        return idx
+    }
+
+    function chapterTitleAt(index) {
+        if (index < 0)
+            return ""
+        if (index < chapterTitles.length && chapterTitles[index])
+            return chapterTitles[index]
+        return qsTr("Chapter %1").arg(index + 1)
+    }
+
+    function currentChapterTitle() {
+        return chapterTitleAt(currentChapterIndex())
+    }
+
+    // Book position (ms) where the current chapter starts and ends.
+    // Used by the chapter progress bar mode.
+    function currentChapterStartMs() {
+        var idx = currentChapterIndex()
+        return idx >= 0 ? chapterStarts[idx] * 1000 : 0
+    }
+
+    function currentChapterEndMs() {
+        var idx = currentChapterIndex()
+        if (idx < 0)
+            return bookDuration
+        if (idx + 1 < chapterStarts.length)
+            return chapterStarts[idx + 1] * 1000
+        return bookDuration > 0 ? bookDuration : bookPosition
+    }
+
+    // Jump to the previous/next chapter (delta -1 or +1).
+    function seekChapter(delta) {
+        if (!currentBookId || chapterStarts.length === 0)
+            return
+        resetActivityTimer()
+        var target = currentChapterIndex() + delta
+        if (target < 0)
+            target = 0
+        if (target >= chapterStarts.length)
+            return
+        seekBookPosition(chapterStarts[target] * 1000)
     }
 
     // Rewind-on-resume: callers pass the saved book position and get the
@@ -417,7 +496,53 @@ Item {
     // Qt may cap values above 1.0 depending on the audio backend.
     function _applyVolume() {
         var boost = 1.0 + AppSettings.volumeBoostPercent / 100.0
-        audioOut.volume = Math.max(0, Math.min(2.0, volumeLevel * boost))
+        audioOut.volume = Math.max(0, Math.min(2.0,
+            volumeLevel * boost * _sleepFadeFactor))
+    }
+
+    // Time in book seconds where the active sleep mode should pause.
+    // Returns -1 for the minutes countdown (handled by the idle timer).
+    function _sleepBoundarySeconds() {
+        var mode = AppSettings.sleepMode
+        if (mode === 1) {
+            if (chapterStarts.length === 0)
+                return -1
+            var idx = currentChapterIndex()
+            return (idx + 1 < chapterStarts.length)
+                ? chapterStarts[idx + 1]
+                : (bookDuration > 0 ? bookDuration / 1000 : -1)
+        }
+        if (mode === 2) {
+            if (currentTrackIndex < 0 || currentTrackIndex >= trackDurations.length)
+                return -1
+            return (_trackStartMs() + (trackDurations[currentTrackIndex] || 0)) / 1000
+        }
+        if (mode === 3)
+            return bookDuration > 0 ? bookDuration / 1000 : -1
+        return -1
+    }
+
+    // Sleep fade: over the last 20 seconds before the sleep timer pauses
+    // playback, lower the volume smoothly to zero.
+    function _updateSleepFade() {
+        var factor = 1.0
+        if (player.playing && sleepTimerEnabled) {
+            var leftMs = -1
+            if (AppSettings.sleepMode === 0) {
+                if (sleepTimerMinutes > 0 && sleepTimerRemaining > 0)
+                    leftMs = sleepTimerRemaining
+            } else {
+                var endSec = _sleepBoundarySeconds()
+                if (endSec > 0)
+                    leftMs = endSec * 1000 - bookPosition
+            }
+            if (leftMs > 0 && leftMs <= 20000)
+                factor = Math.max(0, leftMs / 20000)
+        }
+        if (factor !== _sleepFadeFactor) {
+            _sleepFadeFactor = factor
+            _applyVolume()
+        }
     }
 
     // ── Playlist queue across books ─────────────────────────────
@@ -463,6 +588,7 @@ Item {
         trackDurations = []
         trackTitles = []
         chapterStarts = []
+        chapterTitles = []
         bookDuration = 0
         bookPosition = 0
         _sleepChapterIndex = -2
@@ -491,11 +617,19 @@ Item {
             Api.updateProgress(currentBookId, bookDuration / 1000, bookDuration / 1000, 1)
             Api.syncSession(bookPosition / 1000, bookDuration / 1000)
         }
-        Api.closeSession()
         if (currentTrackIndex + 1 < trackDurations.length) {
             _switchTrack(currentTrackIndex + 1, true)
             return
         }
+        // Sleep at end of book: stop here instead of moving to the next book.
+        if (root.sleepTimerEnabled && AppSettings.sleepMode === 3) {
+            Api.closeSession()
+            root._sleepChapterHandled = true
+            player.pause()
+            Tray.notify("Sleep timer", qsTr("Paused at end of book."))
+            return
+        }
+        Api.closeSession()
         if (queueIndex + 1 < queueBooks.length) {
             _startQueueBook(queueIndex + 1)
             return
@@ -518,6 +652,8 @@ Item {
         bookPosition = 0
         trackDurations = []
         trackTitles = []
+        chapterStarts = []
+        chapterTitles = []
         if (Qt.platform.os !== "android") {
             Mpris.setPlaybackStatus("Stopped")
             Mpris.setTitle("")
@@ -720,8 +856,15 @@ Item {
         onPlayingChanged: {
             root.updateMprisMetadata()
             root._updateIdleDetector()
-            if (!player.playing && root._pausedByIdle) {
-                pauseStopTimer.restart()
+            if (!player.playing) {
+                // Clear any sleep fade so the next pause or resume starts
+                // from the normal volume.
+                root._sleepFadeFactor = 1.0
+                root._applyVolume()
+                if (root._pausedByIdle)
+                    pauseStopTimer.restart()
+            } else {
+                root._updateSleepFade()
             }
         }
         onPlaybackStateChanged: {
@@ -734,6 +877,19 @@ Item {
         }
         onMediaStatusChanged: {
             if (mediaStatus === MediaPlayer.EndOfMedia) {
+                // Sleep at end of track: keep the position and pause here.
+                if (root.sleepTimerEnabled && AppSettings.sleepMode === 2
+                        && !root._sleepChapterHandled) {
+                    root._sleepChapterHandled = true
+                    if (root.currentBookId && root.bookDuration > 0) {
+                        Api.updateProgress(root.currentBookId,
+                            root.bookPosition / 1000, root.bookDuration / 1000, -1)
+                        Api.syncSession(root.bookPosition / 1000, root.bookDuration / 1000)
+                    }
+                    root.pause()
+                    Tray.notify("Sleep timer", qsTr("Paused at end of track."))
+                    return
+                }
                 if (root.queueBooks.length > 0) {
                     root._finishQueueBook()
                 } else {
@@ -756,42 +912,49 @@ Item {
             if (root._seekAfterLoadMs >= 0) return
             root._updateBookPosition()
             root.updateMprisMetadata()
-            if (root.sleepTimerEnabled && root.sleepTimerMinutes > 0)
+            if (root.sleepTimerEnabled && AppSettings.sleepMode === 0 && root.sleepTimerMinutes > 0)
                 root.sleepTimerRemaining = Math.max(0, root.sleepTimerMinutes * 60 * 1000 - root.getIdleMs())
             else
                 root.sleepTimerRemaining = 0
-            root._checkChapterSleep()
+            root._updateSleepFade()
+            root._checkSleepBoundary()
         }
     }
 
-    // Sleep at end of chapter: runs once per second while playing. It finds
-    // the current chapter from chapterStarts[]. When playback reaches the
-    // next chapter start (or the end of the book), pause once and reset the
-    // guard only after the chapter index changes or playback is seeked.
-    function _checkChapterSleep() {
-        if (!player.playing || !AppSettings.sleepAtChapterEnd
-                || !root.sleepTimerEnabled || root.chapterStarts.length === 0)
+    // Sleep at end of chapter, track, or book: runs once per second while
+    // playing. Pauses once when playback reaches the boundary for the
+    // active sleep mode. The guard resets on seeks and track changes.
+    function _checkSleepBoundary() {
+        if (!player.playing || !sleepTimerEnabled)
             return
-        var sec = root.bookPosition / 1000
-        var idx = -1
-        for (var i = 0; i < root.chapterStarts.length; ++i) {
-            if (sec >= root.chapterStarts[i])
-                idx = i
-        }
-        if (idx !== root._sleepChapterIndex) {
-            root._sleepChapterIndex = idx
+        var mode = AppSettings.sleepMode
+        if (mode === 0)
+            return
+        // Reset the guard when the chapter or track changes.
+        if (mode === 1) {
+            var cidx = currentChapterIndex()
+            if (cidx !== root._sleepChapterIndex) {
+                root._sleepChapterIndex = cidx
+                root._sleepChapterHandled = false
+            }
+        } else if (mode === 2 && root.currentTrackIndex !== root._sleepChapterIndex) {
+            root._sleepChapterIndex = root.currentTrackIndex
             root._sleepChapterHandled = false
         }
         if (root._sleepChapterHandled)
             return
-        var endSec = (idx + 1 < root.chapterStarts.length)
-            ? root.chapterStarts[idx + 1]
-            : (root.bookDuration > 0 ? root.bookDuration / 1000 : -1)
-        if (endSec > 0 && sec >= endSec - 0.25) {
-            root._sleepChapterHandled = true
-            root.pause()
-            Tray.notify("Sleep timer", "Paused at end of chapter.")
-        }
+        var sec = root.bookPosition / 1000
+        var endSec = _sleepBoundarySeconds()
+        if (endSec <= 0 || sec < endSec - 0.25)
+            return
+        root._sleepChapterHandled = true
+        root.pause()
+        var msg = qsTr("Paused at end of chapter.")
+        if (mode === 2)
+            msg = qsTr("Paused at end of track.")
+        else if (mode === 3)
+            msg = qsTr("Paused at end of book.")
+        Tray.notify("Sleep timer", msg)
     }
 
     Timer {
@@ -824,9 +987,17 @@ Item {
         }
         function onSleepTimerEnabledChanged() {
             root._updateIdleDetector()
+            root._updateSleepFade()
         }
         function onSleepTimerMinutesChanged() {
             root._updateIdleDetector()
+            root._updateSleepFade()
+        }
+        function onSleepModeChanged() {
+            root._sleepChapterIndex = -2
+            root._sleepChapterHandled = false
+            root._updateIdleDetector()
+            root._updateSleepFade()
         }
         function onVolumeBoostChanged() {
             root._applyVolume()

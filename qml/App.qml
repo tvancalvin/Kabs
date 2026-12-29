@@ -142,8 +142,8 @@ Kirigami.ApplicationWindow {
     }
 
     // Global keyboard shortcuts: Space = play/pause, arrows = seek by the
-    // configured seek step, N/P = next/previous track. They use the same
-    // functions as the player bar and tray menu.
+    // configured back/forward steps, N/P = next/previous track, B = add a
+    // bookmark. They use the same functions as the player bar and tray menu.
     Shortcut {
         sequence: "Space"
         onActivated: {
@@ -155,14 +155,32 @@ Kirigami.ApplicationWindow {
         sequence: "Left"
         onActivated: {
             if (!root.keyboardBlocked() && playerItem)
-                playerItem.seekBySeconds(-AppSettings.seekStepSeconds)
+                playerItem.seekBySeconds(-AppSettings.seekBackSeconds)
         }
     }
     Shortcut {
         sequence: "Right"
         onActivated: {
             if (!root.keyboardBlocked() && playerItem)
-                playerItem.seekBySeconds(AppSettings.seekStepSeconds)
+                playerItem.seekBySeconds(AppSettings.seekForwardSeconds)
+        }
+    }
+    // B = add a bookmark at the current book position.
+    Shortcut {
+        sequence: "B"
+        onActivated: {
+            if (root.keyboardBlocked() || !playerItem || !playerItem.currentBookId)
+                return
+            var t = playerItem.bookPosition / 1000
+            var total = Math.max(0, Math.floor(t))
+            var mm = Math.floor(total / 60)
+            var ss = total % 60
+            var stamp = (mm < 10 ? "0" + mm : "" + mm) + ":"
+                + (ss < 10 ? "0" + ss : "" + ss)
+            var title = qsTr("Bookmark at %1").arg(stamp)
+            AppSettings.addBookmark(playerItem.currentBookId, t, title)
+            if (Qt.platform.os !== "android")
+                Tray.notify(qsTr("Bookmark added"), title)
         }
     }
     Shortcut {
@@ -330,7 +348,6 @@ Kirigami.ApplicationWindow {
                 property int saved: AppSettings.savedSyncInterval()
                 property int savedProgress: AppSettings.savedProgressInterval()
                 property bool savedPlayerLock: AppSettings.savedPlayerLocked()
-                property int savedSeekStep: AppSettings.savedSeekStepSeconds()
                 property bool savedSleepTimerEnabled: AppSettings.savedSleepTimerEnabled()
                 property int savedSleepTimerMinutes: AppSettings.savedSleepTimerMinutes()
                 property bool savedSleepTimerTrackActivity: AppSettings.savedSleepTimerTrackActivity()
@@ -341,7 +358,6 @@ Kirigami.ApplicationWindow {
                 property bool intervalDirty: intervalSpin.value !== saved
                 property bool progressIntervalDirty: progressIntervalSpin.value !== savedProgress
                 property bool playerLockDirty: playerLockCheck.checked !== savedPlayerLock
-                property bool seekStepDirty: seekStepSpin.value !== savedSeekStep
                 property bool sleepTimerEnabledDirty: sleepTimerCheck.checked !== savedSleepTimerEnabled
                 property bool sleepTimerDirty: sleepTimerSpin.value !== savedSleepTimerMinutes
                 property bool sleepTimerTrackDirty: sleepTimerTrackCheck.checked !== savedSleepTimerTrackActivity
@@ -437,25 +453,50 @@ Kirigami.ApplicationWindow {
                 spacing: Kirigami.Units.smallSpacing
 
                 Controls.Label {
-                    text: qsTr("Seek step:")
+                    text: qsTr("Back step:")
                 }
 
                 Controls.SpinBox {
-                    id: seekStepSpin
-                    from: 10
-                    to: 60
+                    id: seekBackSpin
+                    from: 5
+                    to: 120
                     stepSize: 5
-                    value: settingsState.savedSeekStep
+                    value: AppSettings.seekBackSeconds
                     editable: true
                     Layout.fillWidth: true
-                    font.bold: settingsState.seekStepDirty
 
-                    onValueModified: AppSettings.seekStepSeconds = value
+                    onValueModified: AppSettings.seekBackSeconds = value
                 }
 
                 Controls.Label {
                     text: qsTr("sec")
-                    font.bold: settingsState.seekStepDirty
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                Layout.rightMargin: Kirigami.Units.largeSpacing
+                spacing: Kirigami.Units.smallSpacing
+
+                Controls.Label {
+                    text: qsTr("Forward step:")
+                }
+
+                Controls.SpinBox {
+                    id: seekForwardSpin
+                    from: 5
+                    to: 300
+                    stepSize: 5
+                    value: AppSettings.seekForwardSeconds
+                    editable: true
+                    Layout.fillWidth: true
+
+                    onValueModified: AppSettings.seekForwardSeconds = value
+                }
+
+                Controls.Label {
+                    text: qsTr("sec")
                 }
             }
 
@@ -490,6 +531,28 @@ Kirigami.ApplicationWindow {
                     }
                     Layout.preferredWidth: Kirigami.Units.gridUnit * 8
                     onActivated: AppSettings.resumeRewindSeconds = [0, 10, 30, 60][currentIndex]
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                Layout.rightMargin: Kirigami.Units.largeSpacing
+                spacing: Kirigami.Units.smallSpacing
+
+                // Progress bar mode: overall book or current chapter.
+                Controls.Label {
+                    text: qsTr("Progress bar:")
+                    color: Theme.text
+                    Layout.fillWidth: true
+                }
+
+                Controls.ComboBox {
+                    id: progressBarCombo
+                    model: [qsTr("Overall book"), qsTr("Current chapter")]
+                    currentIndex: AppSettings.progressBarMode
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 10
+                    onActivated: AppSettings.progressBarMode = currentIndex
                 }
             }
 
@@ -577,9 +640,8 @@ Kirigami.ApplicationWindow {
                     color: Theme.text
                 }
 
-                // Sleep timer presets. "End of chapter" is a special mode:
-                // it sets sleepAtChapterEnd instead of a minute count, and
-                // AudioEngine pauses at the next chapter boundary.
+                // Sleep timer presets. End of chapter/track/book set
+                // sleepMode (1/2/3); AudioEngine pauses at that boundary.
                 Controls.ComboBox {
                     id: sleepPresetCombo
                     model: [
@@ -588,11 +650,14 @@ Kirigami.ApplicationWindow {
                         qsTr("30 minutes"),
                         qsTr("45 minutes"),
                         qsTr("60 minutes"),
-                        qsTr("End of chapter")
+                        qsTr("End of chapter"),
+                        qsTr("End of track"),
+                        qsTr("End of book")
                     ]
                     Layout.fillWidth: true
                     currentIndex: {
-                        if (AppSettings.sleepAtChapterEnd) return 5
+                        if (AppSettings.sleepMode >= 1)
+                            return 4 + AppSettings.sleepMode
                         var v = sleepTimerSpin.value
                         if (v === 15) return 1
                         if (v === 30) return 2
@@ -601,11 +666,11 @@ Kirigami.ApplicationWindow {
                         return 0
                     }
                     onActivated: {
-                        if (currentIndex === 5) {
-                            AppSettings.sleepAtChapterEnd = true
+                        if (currentIndex >= 5) {
+                            AppSettings.sleepMode = currentIndex - 4
                             return
                         }
-                        AppSettings.sleepAtChapterEnd = false
+                        AppSettings.sleepMode = 0
                         var mins = [0, 15, 30, 45, 60][currentIndex]
                         if (mins > 0) {
                             sleepTimerSpin.value = mins
@@ -806,7 +871,7 @@ Kirigami.ApplicationWindow {
 
                 Controls.Button {
                     text: qsTr("Save")
-                    enabled: settingsState.intervalDirty || settingsState.progressIntervalDirty || settingsState.playerLockDirty || settingsState.seekStepDirty || settingsState.sleepTimerEnabledDirty || settingsState.sleepTimerDirty || settingsState.sleepTimerTrackDirty || settingsState.autoCacheModeDirty || settingsState.autoCleanupModeDirty || settingsState.autoCleanupDelayDirty || settingsState.autoCleanupPeriodDirty
+                    enabled: settingsState.intervalDirty || settingsState.progressIntervalDirty || settingsState.playerLockDirty || settingsState.sleepTimerEnabledDirty || settingsState.sleepTimerDirty || settingsState.sleepTimerTrackDirty || settingsState.autoCacheModeDirty || settingsState.autoCleanupModeDirty || settingsState.autoCleanupDelayDirty || settingsState.autoCleanupPeriodDirty
                     Layout.fillWidth: true
                     onClicked: {
                         if (settingsState.intervalDirty) {
@@ -821,11 +886,6 @@ Kirigami.ApplicationWindow {
                             settingsState.savedPlayerLock = playerLockCheck.checked
                             AppSettings.playerLocked = playerLockCheck.checked
                             AppSettings.savePlayerLocked()
-                        }
-                        if (settingsState.seekStepDirty) {
-                            settingsState.savedSeekStep = seekStepSpin.value
-                            AppSettings.seekStepSeconds = seekStepSpin.value
-                            AppSettings.saveSeekStepSeconds()
                         }
                         if (settingsState.sleepTimerEnabledDirty) {
                             settingsState.savedSleepTimerEnabled = sleepTimerCheck.checked
@@ -877,9 +937,10 @@ Kirigami.ApplicationWindow {
                         playerLockCheck.checked = false
                         AppSettings.resetPlayerLocked()
                         settingsState.savedPlayerLock = false
-                        seekStepSpin.value = 10
-                        AppSettings.resetSeekStepSeconds()
-                        settingsState.savedSeekStep = 10
+                        seekBackSpin.value = 10
+                        AppSettings.seekBackSeconds = 10
+                        seekForwardSpin.value = 30
+                        AppSettings.seekForwardSeconds = 30
                         sleepTimerCheck.checked = false
                         AppSettings.resetSleepTimerEnabled()
                         settingsState.savedSleepTimerEnabled = false
@@ -1151,6 +1212,7 @@ Kirigami.ApplicationWindow {
                     anchors.margins: 6
                     player: root.player
                     playerLocked: AppSettings.playerLocked
+                    compact: true
                     visible: root.player.bookDuration > 0
                 }
 

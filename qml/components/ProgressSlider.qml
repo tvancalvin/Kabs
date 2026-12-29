@@ -6,6 +6,11 @@ import org.kde.kirigami as Kirigami
 Controls.Slider {
     id: root
 
+    // Optional chapter start times (seconds) and total duration (ms).
+    // When set, small marks are drawn on the track for each chapter.
+    property var chapterStarts: []
+    property double durationMs: 0
+
     implicitHeight: 14
     Layout.fillWidth: true
     Layout.leftMargin: Kirigami.Units.largeSpacing
@@ -21,6 +26,23 @@ Controls.Slider {
             height: parent.height
             color: Theme.accent
             radius: 2
+        }
+        Item {
+            id: chapterMarks
+            anchors.fill: parent
+            visible: root.durationMs > 0 && root.chapterStarts.length > 0
+            Repeater {
+                model: root.chapterStarts
+                Rectangle {
+                    readonly property real frac: modelData * 1000 / root.durationMs
+                    visible: frac > 0.01 && frac < 0.99
+                    x: Math.max(0, Math.min(chapterMarks.width - width, chapterMarks.width * frac))
+                    width: 2
+                    height: chapterMarks.height
+                    color: Theme.bg
+                    opacity: 0.85
+                }
+            }
         }
     }
 

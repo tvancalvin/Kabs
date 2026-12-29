@@ -22,8 +22,10 @@ class Settings : public QObject {
                WRITE setProgressInterval NOTIFY progressIntervalChanged)
     Q_PROPERTY(bool playerLocked READ playerLocked
                WRITE setPlayerLocked NOTIFY playerLockedChanged)
-    Q_PROPERTY(int seekStepSeconds READ seekStepSeconds
-               WRITE setSeekStepSeconds NOTIFY seekStepSecondsChanged)
+    Q_PROPERTY(int seekBackSeconds READ seekBackSeconds
+               WRITE setSeekBackSeconds NOTIFY seekBackSecondsChanged)
+    Q_PROPERTY(int seekForwardSeconds READ seekForwardSeconds
+               WRITE setSeekForwardSeconds NOTIFY seekForwardSecondsChanged)
     Q_PROPERTY(bool sleepTimerEnabled READ sleepTimerEnabled
                WRITE setSleepTimerEnabled NOTIFY sleepTimerEnabledChanged)
     Q_PROPERTY(int sleepTimerMinutes READ sleepTimerMinutes
@@ -58,8 +60,13 @@ class Settings : public QObject {
                WRITE setResumeRewindSeconds NOTIFY resumeRewindChanged)
     Q_PROPERTY(int volumeBoostPercent READ volumeBoostPercent
                WRITE setVolumeBoostPercent NOTIFY volumeBoostChanged)
-    Q_PROPERTY(bool sleepAtChapterEnd READ sleepAtChapterEnd
-               WRITE setSleepAtChapterEnd NOTIFY sleepAtChapterEndChanged)
+    // Sleep timer mode: 0 = minutes countdown, 1 = end of chapter,
+    // 2 = end of track, 3 = end of book.
+    Q_PROPERTY(int sleepMode READ sleepMode
+               WRITE setSleepMode NOTIFY sleepModeChanged)
+    // Player progress bar: 0 = overall book, 1 = current chapter.
+    Q_PROPERTY(int progressBarMode READ progressBarMode
+               WRITE setProgressBarMode NOTIFY progressBarModeChanged)
     Q_PROPERTY(bool closeToTray READ closeToTray
                WRITE setCloseToTray NOTIFY closeToTrayChanged)
     Q_PROPERTY(QString deviceId READ deviceId CONSTANT)
@@ -102,8 +109,10 @@ class Settings : public QObject {
     void setProgressInterval(int sec);
     bool playerLocked() const;
     void setPlayerLocked(bool locked);
-    int seekStepSeconds() const;
-    void setSeekStepSeconds(int seconds);
+    int seekBackSeconds() const;
+    void setSeekBackSeconds(int seconds);
+    int seekForwardSeconds() const;
+    void setSeekForwardSeconds(int seconds);
     bool sleepTimerEnabled() const;
     void setSleepTimerEnabled(bool enabled);
     int sleepTimerMinutes() const;
@@ -150,8 +159,10 @@ class Settings : public QObject {
     void setResumeRewindSeconds(int seconds);
     int volumeBoostPercent() const;
     void setVolumeBoostPercent(int percent);
-    bool sleepAtChapterEnd() const;
-    void setSleepAtChapterEnd(bool enabled);
+    int sleepMode() const;
+    void setSleepMode(int mode);
+    int progressBarMode() const;
+    void setProgressBarMode(int mode);
     bool closeToTray() const;
     void setCloseToTray(bool enabled);
 
@@ -170,10 +181,6 @@ class Settings : public QObject {
     Q_INVOKABLE bool savedPlayerLocked() const;
     Q_INVOKABLE void savePlayerLocked();
     Q_INVOKABLE void resetPlayerLocked();
-
-    Q_INVOKABLE int savedSeekStepSeconds() const;
-    Q_INVOKABLE void saveSeekStepSeconds();
-    Q_INVOKABLE void resetSeekStepSeconds();
 
     Q_INVOKABLE bool savedSleepTimerEnabled() const;
     Q_INVOKABLE void saveSleepTimerEnabled();
@@ -218,6 +225,11 @@ class Settings : public QObject {
 
     // Last loaded book session (JSON): restored paused on next start.
     Q_INVOKABLE QString lastBookSession() const;
+
+    // Saved Home page view state (JSON): library tab, section tab, sort,
+    // filters, list/grid view, and cover size.
+    Q_INVOKABLE QString homeState() const;
+    Q_INVOKABLE void saveHomeState(const QString &json);
     Q_INVOKABLE void saveLastBookSession(const QString &json);
     Q_INVOKABLE void clearLastBookSession();
 
@@ -249,7 +261,8 @@ class Settings : public QObject {
     void syncIntervalChanged();
     void progressIntervalChanged();
     void playerLockedChanged();
-    void seekStepSecondsChanged();
+    void seekBackSecondsChanged();
+    void seekForwardSecondsChanged();
     void sleepTimerEnabledChanged();
     void sleepTimerMinutesChanged();
     void sleepTimerTrackActivityChanged();
@@ -265,7 +278,8 @@ class Settings : public QObject {
     void accountsChanged();
     void resumeRewindChanged();
     void volumeBoostChanged();
-    void sleepAtChapterEndChanged();
+    void sleepModeChanged();
+    void progressBarModeChanged();
     void closeToTrayChanged();
     void bookmarksChanged(const QString &bookId);
 
@@ -293,7 +307,8 @@ class Settings : public QObject {
     int m_syncInterval = 60;
     int m_progressInterval = 30;
     bool m_playerLocked = false;
-    int m_seekStepSeconds = 10;
+    int m_seekBackSeconds = 10;
+    int m_seekForwardSeconds = 30;
     bool m_sleepTimerEnabled = false;
     int m_sleepTimerMinutes = 30;
     bool m_sleepTimerTrackActivity = true;
@@ -309,7 +324,8 @@ class Settings : public QObject {
     QVariantList m_accounts;
     int m_resumeRewindSeconds = 0;
     int m_volumeBoostPercent = 0;
-    bool m_sleepAtChapterEnd = false;
+    int m_sleepMode = 0;
+    int m_progressBarMode = 0;
     bool m_closeToTray = false;
     QMap<QString, double> m_bookSpeeds;
     QMap<QString, QVariantList> m_bookmarks;
