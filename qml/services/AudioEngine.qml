@@ -255,7 +255,8 @@ Item {
     }
 
     // Called after startup sign-in. Loads the saved book in the player,
-    // paused at its saved position, without starting playback.
+    // paused at the latest server position when online, otherwise at its
+    // locally saved position, without starting playback.
     function restoreLastBook() {
         if (_restoreAttempted || currentBookId !== ""
                 || (!Api.loggedIn && !Api.offlineMode))
@@ -284,12 +285,42 @@ Item {
         currentArtUrl = Api.coverUrl(currentBookId)
         var idx = Math.max(0, s.trackIndex || 0)
         var durs = s.trackDurations || []
-        if (idx >= durs.length)
-            idx = 0
         var titles = s.trackTitles || []
+        var targetPos = s.bookPosition || 0
+        // Prefer the server's progress so the position follows other
+        // devices. Offline mode keeps using the locally saved position.
+        if (Api.loggedIn && !Api.offlineMode) {
+            var progressList = Api.userProgress()
+            for (var p = 0; p < progressList.length; ++p) {
+                var entry = progressList[p]
+                if (entry && entry.libraryItemId === currentBookId
+                        && typeof entry.currentTime === "number"
+                        && isFinite(entry.currentTime)) {
+                    targetPos = entry.currentTime * 1000
+                    break
+                }
+            }
+        }
+        // The server position can be on a different track than the last
+        // local session.
+        if (durs.length > 0) {
+            var startTrack = 0
+            var cum = 0
+            for (var t = 0; t < durs.length; ++t) {
+                var td = durs[t] || 0
+                if (targetPos < cum + td || t === durs.length - 1) {
+                    startTrack = t
+                    break
+                }
+                cum += td
+            }
+            idx = startTrack
+        } else if (idx >= durs.length) {
+            idx = 0
+        }
         setBookInfo(currentTitle, idx, durs, titles)
         chapterStarts = s.chapterStarts || []
-        bookPosition = _clampBookPosition(s.bookPosition || 0)
+        bookPosition = _clampBookPosition(targetPos)
         currentTrackName = (idx < titles.length && titles[idx])
             ? titles[idx] : ("Track " + (idx + 1))
         _sleepChapterIndex = -2

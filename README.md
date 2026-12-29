@@ -23,8 +23,8 @@ Cash App: [$tvancalvin](https://cash.app/$tvancalvin).
   minutes and end of chapter), rewind on resume, and volume boost
 - Bookmarks, quick speed button, keyboard shortcuts (Space, arrows, N/P),
   and a roll-up mini player window
-- The loaded book stays in the player after a restart, paused at the same
-  position
+- The loaded book stays in the player after a restart, paused at the latest
+  server progress (or the local position when offline)
 - Read ebooks (EPUB, PDF, FB2, MOBI, comic books) with a native reader
 - Optional RSVP speed-reading mode
 - Library filters (genre, tag, language, narrator, finished state), grid and
