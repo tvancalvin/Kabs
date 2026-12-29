@@ -165,6 +165,7 @@ qt_add_qml_module(kabs
     QML_FILES
         qml/App.qml
         qml/pages/AboutPage.qml
+        qml/pages/ShortcutsPage.qml
         qml/pages/AuthorPage.qml
         qml/pages/BookDetailPage.qml
         qml/pages/ListsPage.qml

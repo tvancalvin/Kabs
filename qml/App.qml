@@ -1081,6 +1081,16 @@ Kirigami.ApplicationWindow {
                 spacing: Kirigami.Units.smallSpacing
 
                 Controls.Button {
+                    icon.name: "preferences-desktop-keyboard"
+                    text: qsTr("Keyboard shortcuts")
+                    Layout.fillWidth: true
+                    onClicked: {
+                        drawer.close()
+                        pageStack.push(Qt.resolvedUrl("pages/ShortcutsPage.qml"))
+                    }
+                }
+
+                Controls.Button {
                     icon.name: "help-about"
                     text: qsTr("About")
                     Layout.fillWidth: true
